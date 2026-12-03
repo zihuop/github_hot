@@ -1,0 +1,388 @@
+use serde::Serialize;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::Duration;
+use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
+
+/// 注进网页标签的样式：隐藏 GitHub 全局顶栏/推广/页脚，只留仓库上下文与仓库导航，
+/// 让页面主体（README、仓库信息）占满窗口。纯 DOM 操作，不依赖子 webview 的 IPC。
+const COMPACT_CSS_JS: &str = r#"
+(() => {
+  if (window.top !== window) return;
+  const css = `
+    header.AppHeader .AppHeader-globalBar,
+    header.AppHeader .AppHeader-globalBar-start,
+    header.AppHeader .AppHeader-globalBar-end,
+    #global-nav, #global-nav-toggled, .Header-old, .js-header-wrapper,
+    .signup-prompt-banner, .js-signup-prompt-banner,
+    footer.footer, .footer { display: none !important; }
+    header.AppHeader { padding-top: 6px !important; border-bottom: 1px solid #30363d !important; }
+    .AppHeader-context { font-size: 13px !important; }
+    main { padding-top: 8px !important; }
+    .container-xl { padding-left: 16px !important; padding-right: 16px !important; }
+  `;
+  const apply = () => {
+    if (!document.head || document.getElementById('__ghhot_compact__')) return;
+    const style = document.createElement('style');
+    style.id = '__ghhot_compact__';
+    style.textContent = css;
+    document.head.appendChild(style);
+  };
+  apply();
+  document.addEventListener('DOMContentLoaded', apply);
+})();
+"#;
+
+/// 主窗口标签（tauri.conf.json 里唯一的窗口）
+const MAIN_LABEL: &str = "main";
+/// 网页标签 webview 的 label 前缀：tab-<id>
+const TAB_PREFIX: &str = "tab-";
+/// 页面顶部留给「标题栏 52 + 标签条 34 + 浏览器工具条 34」，与 styles.css 保持一致
+const WEB_TOP: f64 = 120.0;
+
+/// 网页区可用尺寸（逻辑像素）：窗口减去顶部三条栏
+fn web_area(app: &tauri::AppHandle) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
+    let win = app.get_window(MAIN_LABEL).ok_or("主窗口不存在")?;
+    let size = win.inner_size().map_err(|e| e.to_string())?;
+    let scale = win.scale_factor().map_err(|e| e.to_string())?;
+    let w = size.width as f64 / scale;
+    let h = size.height as f64 / scale;
+    Ok((
+        LogicalPosition::new(0.0, WEB_TOP),
+        LogicalSize::new(w.max(1.0), (h - WEB_TOP).max(1.0)),
+    ))
+}
+
+fn apply_layout(app: &tauri::AppHandle, only: Option<&str>) {
+    let (pos, size) = match web_area(app) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    for (label, view) in app.webviews() {
+        if !label.starts_with(TAB_PREFIX) {
+            continue;
+        }
+        if let Some(id) = only {
+            if label != format!("{TAB_PREFIX}{id}") {
+                continue;
+            }
+        }
+        let _ = view.set_position(pos);
+        let _ = view.set_size(size);
+    }
+}
+
+/// 新建一个网页标签，并把它叠在主窗口的网页区
+#[tauri::command]
+fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String> {
+    let target: tauri::Url = url.parse().map_err(|e| format!("非法 URL：{e}"))?;
+    let (pos, size) = web_area(&app)?;
+    let label = format!("{TAB_PREFIX}{id}");
+
+    if let Some(view) = app.get_webview(&label) {
+        let _ = view.show();
+        let _ = view.set_focus();
+        return Ok(());
+    }
+
+    let emit_handle = app.clone();
+    let load_handle = app.clone();
+    let tab_id = id.clone();
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(target))
+        .initialization_script(COMPACT_CSS_JS)
+        // 页面跳转后把新地址回报给前端（子 webview 的 JS→Rust 通道不可用，改由这里上报）
+        .on_page_load(move |_view, payload| {
+            let _ = load_handle.emit_to(
+                MAIN_LABEL,
+                "tab-url",
+                serde_json::json!({ "id": tab_id, "url": payload.url().to_string() }),
+            );
+        })
+        // target=_blank：交回前端开新标签，不在网页里就地跳走
+        .on_new_window(move |url, _features| {
+            let _ = emit_handle.emit_to(MAIN_LABEL, "tab-request", url.to_string());
+            NewWindowResponse::Deny
+        });
+
+    let win = app.get_window(MAIN_LABEL).ok_or("主窗口不存在")?;
+    let view = win.add_child(builder, pos, size).map_err(|e| e.to_string())?;
+    let _ = view.show();
+    Ok(())
+}
+
+/// 切到某个网页标签：其它标签隐藏
+#[tauri::command]
+fn tab_show(app: tauri::AppHandle, id: String) {
+    let active = format!("{TAB_PREFIX}{id}");
+    for (label, view) in app.webviews() {
+        if !label.starts_with(TAB_PREFIX) {
+            continue;
+        }
+        if label == active {
+            apply_layout(&app, Some(&id));
+            let _ = view.show();
+            let _ = view.set_focus();
+        } else {
+            let _ = view.hide();
+        }
+    }
+}
+
+/// 回到首页：隐藏所有网页标签，并把键盘焦点交还主界面
+#[tauri::command]
+fn tab_hide_all(app: tauri::AppHandle) {
+    for (label, view) in app.webviews() {
+        if label.starts_with(TAB_PREFIX) {
+            let _ = view.hide();
+        }
+    }
+    if let Some(main) = app.get_webview(MAIN_LABEL) {
+        let _ = main.set_focus();
+    }
+}
+
+#[tauri::command]
+fn tab_close(app: tauri::AppHandle, id: String) {
+    if let Some(view) = app.get_webview(&format!("{TAB_PREFIX}{id}")) {
+        let _ = view.hide();
+        // 销毁 webview 会回到主线程执行，放到独立线程避免阻塞调用方
+        std::thread::spawn(move || {
+            let _ = view.close();
+        });
+    }
+    // 关掉标签后焦点要在主界面，否则快捷键全部失效
+    if let Some(main) = app.get_webview(MAIN_LABEL) {
+        let _ = main.set_focus();
+    }
+}
+
+#[tauri::command]
+fn tab_eval(app: tauri::AppHandle, id: String, js: String) {
+    if let Some(view) = app.get_webview(&format!("{TAB_PREFIX}{id}")) {
+        let _ = view.eval(js);
+    }
+}
+
+#[derive(Serialize)]
+struct FetchResp {
+    status: u16,
+    body: String,
+    /// 小写 header 名 -> 值，前端用它读 x-ratelimit-* 做限流提示
+    headers: std::collections::HashMap<String, String>,
+}
+
+/// 全局复用同一个 reqwest 客户端：综合页会一次并发好几个源，
+/// 每个请求各建一个客户端（各自 runtime + 连接池）时容易超时失败。
+static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+
+fn client() -> Result<&'static reqwest::blocking::Client, String> {
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(8)
+        .user_agent(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+             AppleWebKit/605.1.15 (KHTML, like Gecko) gh-hot/0.1.0",
+        )
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(CLIENT.get_or_init(|| built))
+}
+
+/// 统一的抓取入口：GitHub API、github.com 页面、掘金接口都从这里走，避开 webview 的 CORS。
+#[tauri::command]
+async fn gh_fetch(
+    url: String,
+    token: Option<String>,
+    accept: Option<String>,
+    method: Option<String>,
+    body: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Result<FetchResp, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = client()?;
+
+        let mut req = match method.as_deref() {
+            Some("POST") => client.post(&url),
+            Some("PUT") => client.put(&url),
+            Some("DELETE") => client.delete(&url),
+            Some("PATCH") => client.patch(&url),
+            _ => client.get(&url),
+        };
+        req = req.header(
+            "Accept",
+            accept.unwrap_or_else(|| "application/vnd.github+json".to_string()),
+        );
+        if let Some(tk) = token {
+            if !tk.trim().is_empty() {
+                req = req.header("Authorization", format!("token {}", tk.trim()));
+            }
+        }
+        if let Some(extra) = headers {
+            for (k, v) in extra {
+                req = req.header(k, v);
+            }
+        }
+        if let Some(raw) = body {
+            req = req.body(raw);
+        }
+
+        let resp = req.send().map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let mut headers = std::collections::HashMap::new();
+        for (k, v) in resp.headers().iter() {
+            headers.insert(k.as_str().to_lowercase(), v.to_str().unwrap_or("").to_string());
+        }
+        let body = resp.text().map_err(|e| e.to_string())?;
+        Ok(FetchResp { status, body, headers })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    Command::new("open")
+        .arg(&url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    let mut child = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .as_mut()
+        .ok_or_else(|| "pbcopy stdin unavailable".to_string())?
+        .write_all(text.as_bytes())
+        .map_err(|e| e.to_string())?;
+    child.wait().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 真正退出应用（前端确认后调用）
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            gh_fetch,
+            open_external,
+            copy_text,
+            tab_open,
+            tab_show,
+            tab_hide_all,
+            tab_close,
+            tab_eval,
+            quit_app
+        ])
+        .setup(|app| {
+            // 调试用：GHHOT_DEBUG_OPEN=<url> 时启动即开一个标签，方便自动化验收
+            if let Ok(url) = std::env::var("GHHOT_DEBUG_OPEN") {
+                let probe = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(2500));
+                    let _ = probe.emit_to(MAIN_LABEL, "tab-request", url);
+                });
+            }
+
+            // 给默认菜单加一项「关闭标签页 ⌘W」：默认菜单没有绑定 ⌘W，
+            // 且网页标签聚焦时按键到不了主 webview，只能靠原生菜单加速键。
+            let handle = app.handle();
+            let close_item = tauri::menu::MenuItem::with_id(
+                handle,
+                "close-tab",
+                "关闭标签页",
+                true,
+                None::<&str>,
+            )?;
+            let home_item = tauri::menu::MenuItem::with_id(
+                handle,
+                "go-home",
+                "首页",
+                true,
+                Some("Cmd+1"),
+            )?;
+            // 网页标签聚焦时按键到不了主 webview，后退/前进/刷新只能靠原生菜单加速键
+            let back_item =
+                tauri::menu::MenuItem::with_id(handle, "web-back", "后退", true, Some("Cmd+["))?;
+            let forward_item =
+                tauri::menu::MenuItem::with_id(handle, "web-forward", "前进", true, Some("Cmd+]"))?;
+            let reload_item =
+                tauri::menu::MenuItem::with_id(handle, "reload", "刷新", true, Some("Cmd+R"))?;
+            let browse_menu = tauri::menu::Submenu::with_items(
+                handle,
+                "浏览",
+                true,
+                &[&back_item, &forward_item, &reload_item],
+            )?;
+            let window_menu = tauri::menu::Submenu::with_items(
+                handle,
+                "窗口",
+                true,
+                &[&home_item, &close_item],
+            )?;
+            let menu = tauri::menu::Menu::default(handle)?;
+            menu.append(&browse_menu)?;
+            menu.append(&window_menu)?;
+            app.set_menu(menu)?;
+            app.on_menu_event(|app, event| {
+                match event.id().as_ref() {
+                    "close-tab" => {
+                        let _ = app.emit_to(MAIN_LABEL, "close-requested", ());
+                    }
+                    "go-home" => {
+                        let _ = app.emit_to(MAIN_LABEL, "go-home", ());
+                    }
+                    "web-back" => {
+                        let _ = app.emit_to(MAIN_LABEL, "web-back", ());
+                    }
+                    "web-forward" => {
+                        let _ = app.emit_to(MAIN_LABEL, "web-forward", ());
+                    }
+                    "reload" => {
+                        let _ = app.emit_to(MAIN_LABEL, "reload-requested", ());
+                    }
+                    _ => {}
+                }
+            });
+
+            // 窗口尺寸变化时，把所有网页标签重新贴合网页区
+            if let Some(win) = app.get_window(MAIN_LABEL) {
+                let handle = app.handle().clone();
+                win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Resized(_) => {
+                        let h = handle.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(120));
+                            apply_layout(&h, None);
+                        });
+                    }
+                    // 关窗（红点等）同样交给前端：有标签先关标签，只剩首页才问是否退出
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = handle.emit_to(MAIN_LABEL, "close-requested", ());
+                    }
+                    _ => {}
+                });
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running gh-hot");
+}

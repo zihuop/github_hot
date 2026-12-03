@@ -1,0 +1,17 @@
+# 依赖
+node_modules/
+
+# 构建产物
+dist/
+dist-app/
+src-tauri/target/
+*.dmg
+
+# Tauri 自动生成的校验 schema
+src-tauri/gen/schemas/
+
+# 系统与本地文件
+.DS_Store
+*.log
+.env
+*.local
