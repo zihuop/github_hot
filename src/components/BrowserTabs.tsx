@@ -82,7 +82,7 @@ export function BrowserTabs({
 
   return (
     <>
-    <div className="btabs" ref={stripRef} onContextMenu={(e) => e.preventDefault()}>
+    <div className="btabs" onContextMenu={(e) => e.preventDefault()}>
       <button
         className={`btab home ${active === "home" ? "on" : ""}`}
         data-tab="home"
@@ -93,28 +93,38 @@ export function BrowserTabs({
         <span className="btab-dot" />
         首页
       </button>
-      {tabs.map((t) => (
-        <div
-          key={t.id}
-          data-tab={t.id}
-          className={`btab ${active === t.id ? "on" : ""}`}
-          onClick={() => onActivate(t.id)}
-          onContextMenu={(e) => openMenu(e, t.id)}
-          title={t.url}
-        >
-          <span className="btab-title">{t.title || hostOf(t.url) || "加载中…"}</span>
-          <button
-            className="btab-close"
-            title="关闭标签（⌘W）"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose(t.id);
-            }}
+      <div
+        className="btabs-scroll"
+        ref={stripRef}
+        onWheel={(e) => {
+          const el = stripRef.current;
+          if (!el || el.scrollWidth <= el.clientWidth) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY;
+        }}
+      >
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            data-tab={t.id}
+            className={`btab ${active === t.id ? "on" : ""}`}
+            onClick={() => onActivate(t.id)}
+            onContextMenu={(e) => openMenu(e, t.id)}
+            title={t.url}
           >
-            ×
-          </button>
-        </div>
-      ))}
+            <span className="btab-title">{t.title || hostOf(t.url) || "加载中…"}</span>
+            <button
+              className="btab-close"
+              title="关闭标签（⌘W）"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(t.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ))}
+      </div>
     </div>
 
       {menu && (

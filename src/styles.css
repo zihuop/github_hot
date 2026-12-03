@@ -152,11 +152,20 @@ body {
   padding: 0 8px;
   background: #14151a;
   border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+/* 首页固定不动，右侧网页标签独立横向滚动 */
+.btabs-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
 }
-.btabs::-webkit-scrollbar {
+.btabs-scroll::-webkit-scrollbar {
   display: none;
 }
 
