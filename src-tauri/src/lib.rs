@@ -81,13 +81,63 @@ static PAGE_DARK: AtomicBool = AtomicBool::new(true);
 /// 注入网页的配色脚本：
 /// - `color-scheme` 让滚动条、表单控件跟随主题；
 /// - GitHub 的浅色/深色样式表都已加载，改 `data-color-mode` 即可就地切换配色；
+/// - 自身不提供暗色的站点（如掘金）用反色滤镜兜底，检测到页面本身已是暗色则撤掉滤镜；
 /// - 监听 Turbo 导航，避免页面内跳转后主题被 GitHub 脚本改回。
 fn theme_script(theme: &str) -> String {
     format!(
         r#"
 (() => {{
   const THEME = '{theme}';
+  const FORCE_ID = '__ghhot_force_dark__';
   const isGitHub = () => /(^|\.)github\.com$/.test(location.hostname);
+
+  const unforce = () => {{
+    const html = document.documentElement;
+    if (!html) return;
+    if (html.dataset.ghhotForce) {{
+      html.style.filter = '';
+      html.style.backgroundColor = '';
+      delete html.dataset.ghhotForce;
+    }}
+    const st = document.getElementById(FORCE_ID);
+    if (st) st.remove();
+  }};
+
+  // 反色滤镜：白底变黑底，图片/视频再反一次恢复原色
+  const forceDark = () => {{
+    if (THEME !== 'dark' || isGitHub()) return;
+    const html = document.documentElement;
+    if (!html || html.dataset.ghhotForce) return;
+    html.dataset.ghhotForce = '1';
+    html.style.filter = 'invert(1) hue-rotate(180deg)';
+    html.style.backgroundColor = '#fff';
+    const style = document.createElement('style');
+    style.id = FORCE_ID;
+    style.textContent =
+      'img,video,picture,canvas,iframe,embed,object,svg{{filter:invert(1) hue-rotate(180deg)!important}}';
+    (document.head || html).appendChild(style);
+  }};
+
+  const luminance = (c) => {{
+    const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(c || '');
+    if (!m) return null;
+    const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+    if (a < 0.3) return null;
+    return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255;
+  }};
+
+  // 站点本身支持暗色（body 已是深色）时不需要滤镜
+  const settle = () => {{
+    const html = document.documentElement;
+    if (!html) return;
+    if (THEME !== 'dark' || isGitHub()) {{ unforce(); return; }}
+    if (html.dataset.ghhotForce !== '1') return;
+    const body = document.body;
+    if (!body) return;
+    const lum = luminance(getComputedStyle(body).backgroundColor);
+    if (lum !== null && lum < 0.45) unforce();
+  }};
+
   const apply = () => {{
     const html = document.documentElement;
     if (!html) return false;
@@ -97,18 +147,19 @@ fn theme_script(theme: &str) -> String {
     }}
     return true;
   }};
-  // 文档一解析出 <html> 就改配色，避免先渲染出一帧浅色内容
-  if (!apply()) {{
-    const early = new MutationObserver(() => {{
-      if (apply()) early.disconnect();
-    }});
-    early.observe(document, {{ childList: true, subtree: true }});
-  }}
+
   const boot = () => {{
     apply();
-    document.addEventListener('turbo:load', apply);
-    document.addEventListener('turbo:render', apply);
-    document.addEventListener('pjax:end', apply);
+    if (THEME === 'dark') {{
+      forceDark();
+      settle();
+      setTimeout(settle, 800);
+    }} else {{
+      unforce();
+    }}
+    document.addEventListener('turbo:load', settle);
+    document.addEventListener('turbo:render', settle);
+    document.addEventListener('pjax:end', settle);
     const html = document.documentElement;
     if (html) {{
       new MutationObserver(apply).observe(html, {{
@@ -117,6 +168,21 @@ fn theme_script(theme: &str) -> String {
       }});
     }}
   }};
+
+  // 文档一解析出 <html> 就改配色（并挂上滤镜），避免先渲染出一帧浅色内容
+  if (!apply()) {{
+    const early = new MutationObserver(() => {{
+      if (apply()) {{
+        if (THEME === 'dark') forceDark();
+        early.disconnect();
+      }}
+    }});
+    early.observe(document, {{ childList: true, subtree: true }});
+  }} else if (THEME === 'dark') {{
+    forceDark();
+  }}
+
+  window.addEventListener('load', settle);
   if (document.readyState === 'loading') {{
     document.addEventListener('DOMContentLoaded', boot, {{ once: true }});
   }} else {{
