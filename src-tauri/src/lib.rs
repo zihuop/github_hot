@@ -90,13 +90,20 @@ fn theme_script(theme: &str) -> String {
   const isGitHub = () => /(^|\.)github\.com$/.test(location.hostname);
   const apply = () => {{
     const html = document.documentElement;
-    if (!html) return;
+    if (!html) return false;
     html.style.colorScheme = THEME;
     if (isGitHub() && html.getAttribute('data-color-mode') !== THEME) {{
       html.setAttribute('data-color-mode', THEME);
     }}
+    return true;
   }};
-  apply();
+  // 文档一解析出 <html> 就改配色，避免先渲染出一帧浅色内容
+  if (!apply()) {{
+    const early = new MutationObserver(() => {{
+      if (apply()) early.disconnect();
+    }});
+    early.observe(document, {{ childList: true, subtree: true }});
+  }}
   const boot = () => {{
     apply();
     document.addEventListener('turbo:load', apply);
@@ -120,6 +127,15 @@ fn theme_script(theme: &str) -> String {
     )
 }
 
+/// 网页底色：页面渲染前 webview 先铺这个颜色，避免打开瞬间闪白
+fn page_bg(dark: bool) -> tauri::webview::Color {
+    if dark {
+        tauri::webview::Color(13, 17, 23, 255)
+    } else {
+        tauri::webview::Color(255, 255, 255, 255)
+    }
+}
+
 /// 切换原生外观：macOS 下会让网页的 prefers-color-scheme 一起变化
 fn apply_appearance(app: &tauri::AppHandle, dark: bool) {
     let theme = if dark { tauri::Theme::Dark } else { tauri::Theme::Light };
@@ -137,6 +153,7 @@ fn set_page_theme(app: tauri::AppHandle, theme: String) {
     let js = theme_script(if dark { "dark" } else { "light" });
     for (label, view) in app.webviews() {
         if label.starts_with(TAB_PREFIX) {
+            let _ = view.set_background_color(Some(page_bg(dark)));
             let _ = view.eval(js.clone());
         }
     }
@@ -160,6 +177,7 @@ fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String
     let tab_id = id.clone();
     let theme = if PAGE_DARK.load(Ordering::Relaxed) { "dark" } else { "light" };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target))
+        .background_color(page_bg(theme == "dark"))
         .initialization_script(COMPACT_CSS_JS)
         .initialization_script(theme_script(theme))
         // 页面跳转后把新地址回报给前端（子 webview 的 JS→Rust 通道不可用，改由这里上报）
