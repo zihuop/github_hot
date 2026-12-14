@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
@@ -74,6 +75,73 @@ fn apply_layout(app: &tauri::AppHandle, only: Option<&str>) {
     }
 }
 
+/// 网页主题：默认暗色。新标签创建时注入脚本，切换时对所有已打开标签再执行一次。
+static PAGE_DARK: AtomicBool = AtomicBool::new(true);
+
+/// 注入网页的配色脚本：
+/// - `color-scheme` 让滚动条、表单控件跟随主题；
+/// - GitHub 的浅色/深色样式表都已加载，改 `data-color-mode` 即可就地切换配色；
+/// - 监听 Turbo 导航，避免页面内跳转后主题被 GitHub 脚本改回。
+fn theme_script(theme: &str) -> String {
+    format!(
+        r#"
+(() => {{
+  const THEME = '{theme}';
+  const isGitHub = () => /(^|\.)github\.com$/.test(location.hostname);
+  const apply = () => {{
+    const html = document.documentElement;
+    if (!html) return;
+    html.style.colorScheme = THEME;
+    if (isGitHub() && html.getAttribute('data-color-mode') !== THEME) {{
+      html.setAttribute('data-color-mode', THEME);
+    }}
+  }};
+  apply();
+  const boot = () => {{
+    apply();
+    document.addEventListener('turbo:load', apply);
+    document.addEventListener('turbo:render', apply);
+    document.addEventListener('pjax:end', apply);
+    const html = document.documentElement;
+    if (html) {{
+      new MutationObserver(apply).observe(html, {{
+        attributes: true,
+        attributeFilter: ['data-color-mode'],
+      }});
+    }}
+  }};
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', boot, {{ once: true }});
+  }} else {{
+    boot();
+  }}
+}})();
+"#
+    )
+}
+
+/// 切换原生外观：macOS 下会让网页的 prefers-color-scheme 一起变化
+fn apply_appearance(app: &tauri::AppHandle, dark: bool) {
+    let theme = if dark { tauri::Theme::Dark } else { tauri::Theme::Light };
+    if let Some(win) = app.get_window(MAIN_LABEL) {
+        let _ = win.set_theme(Some(theme));
+    }
+}
+
+/// 切换网页主题（dark / light）
+#[tauri::command]
+fn set_page_theme(app: tauri::AppHandle, theme: String) {
+    let dark = theme != "light";
+    PAGE_DARK.store(dark, Ordering::Relaxed);
+    apply_appearance(&app, dark);
+    let js = theme_script(if dark { "dark" } else { "light" });
+    for (label, view) in app.webviews() {
+        if label.starts_with(TAB_PREFIX) {
+            let _ = view.eval(js.clone());
+        }
+    }
+}
+
 /// 新建一个网页标签，并把它叠在主窗口的网页区
 #[tauri::command]
 fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String> {
@@ -90,8 +158,10 @@ fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String
     let emit_handle = app.clone();
     let load_handle = app.clone();
     let tab_id = id.clone();
+    let theme = if PAGE_DARK.load(Ordering::Relaxed) { "dark" } else { "light" };
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(target))
         .initialization_script(COMPACT_CSS_JS)
+        .initialization_script(theme_script(theme))
         // 页面跳转后把新地址回报给前端（子 webview 的 JS→Rust 通道不可用，改由这里上报）
         .on_page_load(move |_view, payload| {
             let _ = load_handle.emit_to(
@@ -289,9 +359,12 @@ pub fn run() {
             tab_hide_all,
             tab_close,
             tab_eval,
+            set_page_theme,
             quit_app
         ])
         .setup(|app| {
+            // 网页默认暗色：先定原生外观，避免首个页面加载时白底闪烁
+            apply_appearance(app.handle(), true);
             // 调试用：GHHOT_DEBUG_OPEN=<url> 时启动即开一个标签，方便自动化验收
             if let Ok(url) = std::env::var("GHHOT_DEBUG_OPEN") {
                 let probe = app.handle().clone();

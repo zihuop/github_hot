@@ -1,4 +1,5 @@
-import { IconFire, IconGrid, IconList, IconRefresh, IconSliders } from "./icons";
+import type { PageTheme } from "../lib/store";
+import { IconFire, IconGrid, IconList, IconMoon, IconRefresh, IconSliders, IconSun } from "./icons";
 
 export type ViewMode = "list" | "card";
 
@@ -9,6 +10,8 @@ type Props = {
   onMode: (m: ViewMode) => void;
   onRefresh: () => void;
   onOpenSettings: () => void;
+  pageTheme: PageTheme;
+  onToggleTheme: () => void;
 };
 
 export default function TitleBar({
@@ -18,6 +21,8 @@ export default function TitleBar({
   onMode,
   onRefresh,
   onOpenSettings,
+  pageTheme,
+  onToggleTheme,
 }: Props) {
   return (
     <div className="titlebar" data-tauri-drag-region>
@@ -47,6 +52,18 @@ export default function TitleBar({
         </button>
       </div>
 
+      <button
+        className="tb-btn ghost"
+        onClick={onToggleTheme}
+        title={
+          pageTheme === "dark"
+            ? "网页主题：暗色，点击切换为白色"
+            : "网页主题：白色，点击切换为暗色"
+        }
+      >
+        {pageTheme === "dark" ? <IconMoon size={13} /> : <IconSun size={13} />}
+        {pageTheme === "dark" ? "暗色" : "白色"}
+      </button>
       <button className="tb-btn" onClick={onRefresh} title="刷新（⌘R）">
         <IconRefresh size={13} className={loading ? "spin" : ""} />
         刷新

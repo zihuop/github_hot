@@ -137,6 +137,23 @@ export function IconList({ size, className }: P) {
   );
 }
 
+export function IconMoon({ size, className }: P) {
+  return (
+    <svg {...base(size)} className={className}>
+      <path d="M13.2 9.4A5.6 5.6 0 0 1 6.6 2.8a5.6 5.6 0 1 0 6.6 6.6z" />
+    </svg>
+  );
+}
+
+export function IconSun({ size, className }: P) {
+  return (
+    <svg {...base(size)} className={className}>
+      <circle cx="8" cy="8" r="3.2" />
+      <path d="M8 1.4v1.6M8 13v1.6M1.4 8H3M13 8h1.6M3.3 3.3l1.1 1.1M11.6 11.6l1.1 1.1M12.7 3.3l-1.1 1.1M4.4 11.6l-1.1 1.1" />
+    </svg>
+  );
+}
+
 export function IconGrid({ size, className }: P) {
   return (
     <svg {...base(size)} className={className}>

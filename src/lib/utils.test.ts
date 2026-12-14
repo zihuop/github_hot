@@ -91,6 +91,7 @@ describe("store", () => {
       token: "",
       order: [],
       starred: {},
+      pageTheme: "dark",
     };
     expect(Object.keys(pruneSeen(state).seen)).toEqual(["fresh"]);
   });

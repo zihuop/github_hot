@@ -148,6 +148,11 @@ export default function App() {
   useEffect(() => saveState(state), [state]);
   useEffect(() => localStorage.setItem(MODE_KEY, mode), [mode]);
 
+  // 网页主题（默认暗色）：同步给 Rust，已打开的标签会立即换色
+  useEffect(() => {
+    if (inTauri) void invoke("set_page_theme", { theme: state.pageTheme });
+  }, [state.pageTheme]);
+
   // 数据加载
   useEffect(() => {
     let cancelled = false;
@@ -747,6 +752,12 @@ export default function App() {
         onMode={setMode}
         onRefresh={refresh}
         onOpenSettings={() => setSettingsOpen(true)}
+        pageTheme={state.pageTheme}
+        onToggleTheme={() => {
+          const next = state.pageTheme === "dark" ? "light" : "dark";
+          setState((prev) => ({ ...prev, pageTheme: next }));
+          setToast(next === "dark" ? "网页已切换为暗色" : "网页已切换为白色");
+        }}
       />
 
       <BrowserTabs

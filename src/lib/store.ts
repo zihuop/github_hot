@@ -15,6 +15,8 @@ export type LibEntry = {
   origin?: string;
 };
 
+export type PageTheme = "dark" | "light";
+
 export type AppState = {
   library: Record<string, LibEntry>;
   /** 仓库名 -> 首次看到的时间戳；仅用于“已看过”标记，不再隐藏任何结果 */
@@ -25,12 +27,22 @@ export type AppState = {
   order: string[];
   /** 在本机点过 GitHub Star 的仓库（用于切换已 Star / 取消 Star） */
   starred: Record<string, boolean>;
+  /** 网页标签的浏览配色，默认暗色 */
+  pageTheme: PageTheme;
 };
 
 const KEY = "gh-hot:v1";
 const SEEN_TTL = 90 * 86400 * 1000;
 
-const EMPTY: AppState = { library: {}, seen: {}, blocked: {}, token: "", order: [], starred: {} };
+const EMPTY: AppState = {
+  library: {},
+  seen: {},
+  blocked: {},
+  token: "",
+  order: [],
+  starred: {},
+  pageTheme: "dark",
+};
 
 export function loadState(): AppState {
   try {
@@ -44,6 +56,7 @@ export function loadState(): AppState {
       token: parsed.token ?? "",
       order: parsed.order ?? [],
       starred: parsed.starred ?? {},
+      pageTheme: parsed.pageTheme === "light" ? "light" : "dark",
     };
   } catch {
     return { ...EMPTY };
