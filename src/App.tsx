@@ -756,7 +756,7 @@ export default function App() {
         onToggleTheme={() => {
           const next = state.pageTheme === "dark" ? "light" : "dark";
           setState((prev) => ({ ...prev, pageTheme: next }));
-          setToast(next === "dark" ? "网页已切换为暗色" : "网页已切换为白色");
+          setToast(next === "dark" ? "网页已切换为暗色" : "网页已切换为亮色");
         }}
       />
 

@@ -57,12 +57,12 @@ export default function TitleBar({
         onClick={onToggleTheme}
         title={
           pageTheme === "dark"
-            ? "网页主题：暗色，点击切换为白色"
-            : "网页主题：白色，点击切换为暗色"
+            ? "网页主题：暗色，点击切换为亮色"
+            : "网页主题：亮色，点击切换为暗色"
         }
       >
         {pageTheme === "dark" ? <IconMoon size={13} /> : <IconSun size={13} />}
-        {pageTheme === "dark" ? "暗色" : "白色"}
+        {pageTheme === "dark" ? "暗色" : "亮色"}
       </button>
       <button className="tb-btn" onClick={onRefresh} title="刷新（⌘R）">
         <IconRefresh size={13} className={loading ? "spin" : ""} />
