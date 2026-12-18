@@ -319,6 +319,44 @@ body {
   background: #16171a;
 }
 
+/* ---------- 网页 loading ---------- */
+.page-loading {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.page-loading-spin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #2f3238;
+  border-top-color: #e6e8eb;
+  animation: spin 0.8s linear infinite;
+}
+.page-loading-title {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+.page-loading-sub {
+  color: var(--faint);
+  font-size: 11px;
+  margin-top: -4px;
+}
+.page-loading-skeleton {
+  width: min(520px, 62%);
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  opacity: 0.6;
+}
+.page-loading-skeleton .skeleton {
+  margin: 0;
+}
+
 .toolbar {
   display: flex;
   align-items: center;

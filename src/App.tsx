@@ -110,6 +110,8 @@ export default function App() {
   /** 网页标签：home 表示首页（榜单） */
   const [webTabs, setWebTabs] = useState<WebTab[]>([]);
   const [activeWeb, setActiveWeb] = useState<string>("home");
+  /** 网页标签是否还在加载（加载完成前不显示原生 webview，改为显示 loading） */
+  const [loadingTabs, setLoadingTabs] = useState<Record<string, boolean>>({});
   const [askQuit, setAskQuit] = useState(false);
   /** 单榜单翻页：当前页码 / 正在加载 / 已到末页 */
   const [feedPage, setFeedPage] = useState(1);
@@ -440,11 +442,22 @@ export default function App() {
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
     setWebTabs((prev) => [...prev, { id, title: title || tabTitle(url), url }]);
     setActiveWeb(id);
+    setLoadingTabs((prev) => ({ ...prev, [id]: true }));
     void invoke("tab_open", { id, url });
+    // 兜底：页面迟迟不回报加载完成（如加载失败）时，别让 loading 一直转
+    window.setTimeout(() => {
+      setLoadingTabs((prev) => (prev[id] ? { ...prev, [id]: false } : prev));
+    }, 12000);
   };
 
   const closeTab = (id: string) => {
     if (inTauri) void invoke("tab_close", { id });
+    setLoadingTabs((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     const idx = webTabs.findIndex((t) => t.id === id);
     const rest = webTabs.filter((t) => t.id !== id);
     setWebTabs(rest);
@@ -649,9 +662,10 @@ export default function App() {
 
   useEffect(() => {
     if (!inTauri) return;
-    if (activeWeb === "home") void invoke("tab_hide_all");
+    // 加载中的标签先不显示原生 webview，露出下面的 loading 层
+    if (activeWeb === "home" || loadingTabs[activeWeb]) void invoke("tab_hide_all");
     else void invoke("tab_show", { id: activeWeb });
-  }, [activeWeb]);
+  }, [activeWeb, loadingTabs]);
 
   // 事件监听只注册一次，用 ref 读最新状态，避免重复注册导致一次按键被处理多次
   const activeRef = useRef(activeWeb);
@@ -661,25 +675,31 @@ export default function App() {
   const openTabRef = useRef(openTab);
   openTabRef.current = openTab;
 
-  // 页面内跳转后更新地址；GitHub 链接用 owner/repo 作为标签名
+  // 页面开始/结束加载：更新地址与标题，并在加载期间显示 loading；GitHub 链接用 owner/repo 作为标签名
   useEffect(() => {
     if (!inTauri) return;
-    const unUrl = listen<{ id: string; url: string }>("tab-url", (e) => {
-      const { id, url } = e.payload;
-      // 文章标签保留打开时的标题，只有 GitHub 地址才用 owner/repo 覆盖
-      setWebTabs((prev) =>
-        prev.map((t) =>
-          t.id === id
-            ? { ...t, url, title: githubRepoName(url) || t.title || tabTitle(url) }
-            : t
-        )
-      );
-    });
+    const unLoad = listen<{ id: string; url: string; phase: "start" | "done" }>(
+      "tab-load",
+      (e) => {
+        const { id, url, phase } = e.payload;
+        setLoadingTabs((prev) =>
+          prev[id] === (phase === "start") ? prev : { ...prev, [id]: phase === "start" }
+        );
+        // 文章标签保留打开时的标题，只有 GitHub 地址才用 owner/repo 覆盖
+        setWebTabs((prev) =>
+          prev.map((t) =>
+            t.id === id
+              ? { ...t, url, title: githubRepoName(url) || t.title || tabTitle(url) }
+              : t
+          )
+        );
+      }
+    );
     const unReq = listen<string>("tab-request", (e) => {
       if (e.payload) openTabRef.current(e.payload);
     });
     return () => {
-      void unUrl.then((f) => f());
+      void unLoad.then((f) => f());
       void unReq.then((f) => f());
     };
   }, []);
@@ -782,8 +802,24 @@ export default function App() {
               if (url) openUrl(url);
             }}
           />
-          {/* 这块区域由原生子 webview 覆盖，仅作占位 */}
-          <div className="webview-holder" />
+          {/* 这块区域由原生子 webview 覆盖；网页还没加载完成时 webview 保持隐藏，这里显示 loading */}
+          <div className="webview-holder">
+            {loadingTabs[activeWeb] && (
+              <div className="page-loading">
+                <div className="page-loading-spin" />
+                <div className="page-loading-title">
+                  正在打开 {tabTitle(webTabs.find((t) => t.id === activeWeb)?.url ?? "")}
+                </div>
+                <div className="page-loading-sub">首次加载稍慢，页面马上就好</div>
+                <div className="page-loading-skeleton">
+                  <div className="skeleton" style={{ height: 26, width: "42%" }} />
+                  <div className="skeleton" style={{ height: 12 }} />
+                  <div className="skeleton" style={{ height: 12, width: "88%" }} />
+                  <div className="skeleton" style={{ height: 12, width: "64%" }} />
+                </div>
+              </div>
+            )}
+          </div>
         </>
       )}
 

@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
 
 /// 注进网页标签的样式：隐藏 GitHub 全局顶栏/推广/页脚，只留仓库上下文与仓库导航，
@@ -246,12 +246,17 @@ fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String
         .background_color(page_bg(theme == "dark"))
         .initialization_script(COMPACT_CSS_JS)
         .initialization_script(theme_script(theme))
-        // 页面跳转后把新地址回报给前端（子 webview 的 JS→Rust 通道不可用，改由这里上报）
+        // 页面开始/结束加载：前端据此显示 loading，加载完成才把 webview 显示出来
         .on_page_load(move |_view, payload| {
+            let done = matches!(payload.event(), PageLoadEvent::Finished);
             let _ = load_handle.emit_to(
                 MAIN_LABEL,
-                "tab-url",
-                serde_json::json!({ "id": tab_id, "url": payload.url().to_string() }),
+                "tab-load",
+                serde_json::json!({
+                    "id": tab_id,
+                    "url": payload.url().to_string(),
+                    "phase": if done { "done" } else { "start" },
+                }),
             );
         })
         // target=_blank：交回前端开新标签，不在网页里就地跳走
@@ -262,7 +267,8 @@ fn tab_open(app: tauri::AppHandle, id: String, url: String) -> Result<(), String
 
     let win = app.get_window(MAIN_LABEL).ok_or("主窗口不存在")?;
     let view = win.add_child(builder, pos, size).map_err(|e| e.to_string())?;
-    let _ = view.show();
+    // 先隐藏，等页面加载完成再显示，这期间由前端显示 loading
+    let _ = view.hide();
     Ok(())
 }
 
