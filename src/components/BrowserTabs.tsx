@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { IconRefresh } from "./icons";
+import { IconCopy, IconRefresh } from "./icons";
 
 export type WebTab = { id: string; title: string; url: string };
 
@@ -178,11 +178,20 @@ type NavProps = {
   onBack: () => void;
   onForward: () => void;
   onReload: () => void;
+  onCopy: () => void;
   onExternal: () => void;
 };
 
-/** 网页标签的工具条：后退 / 前进 / 刷新 / 地址 / 用浏览器打开 */
-export function WebNav({ url, onBack, onForward, onReload, onExternal }: NavProps) {
+/** 网页标签的工具条：后退 / 前进 / 刷新 / 地址 / 复制链接 / 用浏览器打开 */
+export function WebNav({ url, onBack, onForward, onReload, onCopy, onExternal }: NavProps) {
+  // 网页标签盖住了提示条，复制反馈直接做在按钮上
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
   return (
     <div className="webnav">
       <button className="tb-btn ghost icon" onClick={onBack} title="后退（⌘[）">
@@ -198,6 +207,18 @@ export function WebNav({ url, onBack, onForward, onReload, onExternal }: NavProp
         {hostOf(url)}
         <span className="webnav-path">{pathOf(url)}</span>
       </span>
+      <button
+        className={`tb-btn ghost ${copied ? "copied" : ""}`}
+        onClick={() => {
+          if (!url) return;
+          onCopy();
+          setCopied(true);
+        }}
+        title="复制当前页面地址"
+      >
+        <IconCopy size={13} />
+        {copied ? "已复制" : "复制链接"}
+      </button>
       <button className="tb-btn ghost" onClick={onExternal} title="用默认浏览器打开">
         浏览器打开
       </button>

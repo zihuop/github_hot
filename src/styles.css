@@ -131,6 +131,10 @@ body {
   background: #2f3540;
   color: #fff;
 }
+.tb-btn.copied {
+  color: #8fe3a4;
+  border-color: #2f5b3c;
+}
 
 .spin {
   animation: spin 1s linear infinite;

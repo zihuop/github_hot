@@ -797,6 +797,10 @@ export default function App() {
             onBack={() => tabAction(activeWeb, "history.back()")}
             onForward={() => tabAction(activeWeb, "history.forward()")}
             onReload={() => tabAction(activeWeb, "location.reload()")}
+            onCopy={() => {
+              const url = webTabs.find((t) => t.id === activeWeb)?.url;
+              if (url) copyText(url);
+            }}
             onExternal={() => {
               const url = webTabs.find((t) => t.id === activeWeb)?.url;
               if (url) openUrl(url);
