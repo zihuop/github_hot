@@ -112,6 +112,8 @@ export default function App() {
   const [activeWeb, setActiveWeb] = useState<string>("home");
   /** 网页标签是否还在加载（加载完成前不显示原生 webview，改为显示 loading） */
   const [loadingTabs, setLoadingTabs] = useState<Record<string, boolean>>({});
+  /** 已经完成过一次加载的标签：之后的跳转不再盖 loading，避免整页闪一下 */
+  const loadedTabs = useRef<Set<string>>(new Set());
   const [askQuit, setAskQuit] = useState(false);
   /** 单榜单翻页：当前页码 / 正在加载 / 已到末页 */
   const [feedPage, setFeedPage] = useState(1);
@@ -458,6 +460,7 @@ export default function App() {
       delete next[id];
       return next;
     });
+    loadedTabs.current.delete(id);
     const idx = webTabs.findIndex((t) => t.id === id);
     const rest = webTabs.filter((t) => t.id !== id);
     setWebTabs(rest);
@@ -483,6 +486,13 @@ export default function App() {
     const keep = keepId === "home" ? null : keepId;
     const rest = webTabs.filter((t) => t.id !== keep);
     if (inTauri) rest.forEach((t) => void invoke("tab_close", { id: t.id }));
+    rest.forEach((t) => loadedTabs.current.delete(t.id));
+    setLoadingTabs((prev) => {
+      if (!rest.some((t) => t.id in prev)) return prev;
+      const next = { ...prev };
+      rest.forEach((t) => delete next[t.id]);
+      return next;
+    });
     setWebTabs(keep ? webTabs.filter((t) => t.id === keep) : []);
     setActiveWeb(keep ?? "home");
   };
@@ -675,16 +685,16 @@ export default function App() {
   const openTabRef = useRef(openTab);
   openTabRef.current = openTab;
 
-  // 页面开始/结束加载：更新地址与标题，并在加载期间显示 loading；GitHub 链接用 owner/repo 作为标签名
+  // 页面开始/结束加载：更新地址与标题；首次加载才显示 loading（之后再导航保留当前页面，避免闪）
   useEffect(() => {
     if (!inTauri) return;
     const unLoad = listen<{ id: string; url: string; phase: "start" | "done" }>(
       "tab-load",
       (e) => {
         const { id, url, phase } = e.payload;
-        setLoadingTabs((prev) =>
-          prev[id] === (phase === "start") ? prev : { ...prev, [id]: phase === "start" }
-        );
+        if (phase === "done") loadedTabs.current.add(id);
+        const keepLoading = phase === "start" && !loadedTabs.current.has(id);
+        setLoadingTabs((prev) => (!!prev[id] === keepLoading ? prev : { ...prev, [id]: keepLoading }));
         // 文章标签保留打开时的标题，只有 GitHub 地址才用 owner/repo 覆盖
         setWebTabs((prev) =>
           prev.map((t) =>

@@ -182,9 +182,9 @@ type NavProps = {
   onExternal: () => void;
 };
 
-/** 网页标签的工具条：后退 / 前进 / 刷新 / 地址 / 复制链接 / 用浏览器打开 */
+/** 网页标签的工具条：后退 / 前进 / 刷新 / 地址（点击复制） / 用浏览器打开 */
 export function WebNav({ url, onBack, onForward, onReload, onCopy, onExternal }: NavProps) {
-  // 网页标签盖住了提示条，复制反馈直接做在按钮上
+  // 网页标签盖住了提示条，复制反馈直接做在地址栏上
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -203,26 +203,42 @@ export function WebNav({ url, onBack, onForward, onReload, onCopy, onExternal }:
       <button className="tb-btn ghost icon" onClick={onReload} title="刷新（⌘R）">
         <IconRefresh size={13} />
       </button>
-      <span className="webnav-url" title={url}>
-        {hostOf(url)}
-        <span className="webnav-path">{pathOf(url)}</span>
-      </span>
       <button
-        className={`tb-btn ghost ${copied ? "copied" : ""}`}
+        className={`webnav-url ${copied ? "copied" : ""}`}
         onClick={() => {
           if (!url) return;
           onCopy();
           setCopied(true);
         }}
-        title="复制当前页面地址"
+        title={`${url}\n点击复制地址`}
       >
-        <IconCopy size={13} />
-        {copied ? "已复制" : "复制链接"}
+        {copied ? <Check /> : <IconCopy size={12} className="webnav-copy" />}
+        <span className="webnav-host">{hostOf(url)}</span>
+        <span className="webnav-path">{pathOf(url)}</span>
+        {copied && <span className="webnav-tip">已复制</span>}
       </button>
       <button className="tb-btn ghost" onClick={onExternal} title="用默认浏览器打开">
         浏览器打开
       </button>
     </div>
+  );
+}
+
+function Check() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="webnav-copy"
+    >
+      <path d="M3 8.5 6.2 12 13 4.5" />
+    </svg>
   );
 }
 

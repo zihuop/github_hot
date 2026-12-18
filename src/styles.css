@@ -131,10 +131,6 @@ body {
   background: #2f3540;
   color: #fff;
 }
-.tb-btn.copied {
-  color: #8fe3a4;
-  border-color: #2f5b3c;
-}
 
 .spin {
   animation: spin 1s linear infinite;
@@ -300,8 +296,8 @@ body {
   height: 24px;
   display: flex;
   align-items: center;
-  gap: 0;
-  padding: 0 10px;
+  gap: 6px;
+  padding: 0 8px 0 9px;
   border-radius: 7px;
   background: #1e1f24;
   border: 1px solid var(--line);
@@ -310,11 +306,40 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
 }
-.webnav-path {
+.webnav-url:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.webnav-url .webnav-copy {
+  flex: none;
   color: var(--faint);
+}
+.webnav-url:hover .webnav-copy {
+  color: var(--text-dim);
+}
+.webnav-url.copied .webnav-copy {
+  color: #8fe3a4;
+}
+.webnav-host,
+.webnav-path {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.webnav-host {
+  flex: none;
+}
+.webnav-path {
+  flex: 1;
+  color: var(--faint);
+}
+.webnav-tip {
+  flex: none;
+  color: #8fe3a4;
 }
 
 .webview-holder {
